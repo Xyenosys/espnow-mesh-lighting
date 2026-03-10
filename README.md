@@ -110,10 +110,3 @@ Once the integration is configured:
 📄 License
 
 This project is open-source and available under the MIT License.
-### Next Steps for GitHub
-1. Initialize a git repository in your project folder (`git init`).
-2. Add your files (`git add .`).
-3. Commit (`git commit -m "Initial commit of ESP-NOW Mesh Lighting"`).
-4. Push to your GitHub repository.
-
-You now have a fully documented, production-ready system to share with the world! Let me know if you need to adjust any hardware pinouts or descriptions in the README before you publish.
