@@ -1,0 +1,9 @@
+{
+  "domain": "espnow_mesh",
+  "name": "ESP-NOW Mesh Lighting",
+  "codeowners": ["@Xyenosys"],
+  "config_flow": true,
+  "documentation": "https://github.com/Xyenosys/ESPNOW_MESH_LIGHTING",
+  "iot_class": "local_push",
+  "version": "1.2.0"
+}

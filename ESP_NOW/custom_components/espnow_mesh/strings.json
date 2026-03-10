@@ -1,0 +1,12 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "host": "IP Address of ESP32 Gateway"
+        }
+      }
+    }
+  },
+  "title": "ESP-NOW Mesh Lighting"
+}
