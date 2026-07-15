@@ -183,7 +183,7 @@ void setup() {
     pinMode(LED_PIN, OUTPUT);
     pinMode(SWITCH_PIN, INPUT_PULLUP);
     
-    // Initial State: Light Off
+    // Initial safe state while the switch input and radio are being initialized.
     digitalWrite(RELAY_PIN, HIGH); // Active Low
     digitalWrite(LED_PIN, LOW);
 
@@ -199,6 +199,13 @@ void setup() {
     esp_now_register_recv_cb(on_data_recv);
 
     last_switch_state = digitalRead(SWITCH_PIN);
+
+    // Align outputs to the physical latching switch on boot. This preserves the
+    // design principle that the wall switch is the absolute state master, even
+    // after a node reset or power cycle.
+    bool switch_is_on = (last_switch_state == LOW);
+    digitalWrite(RELAY_PIN, switch_is_on ? LOW : HIGH);
+    digitalWrite(LED_PIN, LOW);
 }
 
 void loop() {

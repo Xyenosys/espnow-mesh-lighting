@@ -36,10 +36,12 @@ String macToStr(const uint8_t* mac) {
     return String(buf);
 }
 
-void strToMac(const char* macStr, uint8_t* macBytes) {
-    sscanf(macStr, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx", 
-           &macBytes[0], &macBytes[1], &macBytes[2], 
-           &macBytes[3], &macBytes[4], &macBytes[5]);
+bool strToMac(const char* macStr, uint8_t* macBytes) {
+    if (macStr == nullptr) return false;
+
+    return sscanf(macStr, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+                  &macBytes[0], &macBytes[1], &macBytes[2],
+                  &macBytes[3], &macBytes[4], &macBytes[5]) == 6;
 }
 
 /**
@@ -201,6 +203,7 @@ void loop() {
         haClient = tcpServer.available();
         if (haClient) {
             haClient.setNoDelay(true); // Disable Nagle's algorithm for low latency
+            haClient.setTimeout(50);   // Avoid long blocking reads in the main loop
             Serial.println("\n[SYSTEM] >>> HOME ASSISTANT CONNECTION ESTABLISHED");
         }
     }
@@ -213,9 +216,17 @@ void loop() {
         StaticJsonDocument<512> doc;
         DeserializationError err = deserializeJson(doc, line);
 
-        if (!err && doc.containsKey("mac")) {
+        if (!err && doc.containsKey("mac") && doc.containsKey("relay")) {
             uint8_t target_mac[6];
-            strToMac(doc["mac"], target_mac);
+            if (!strToMac(doc["mac"], target_mac)) {
+                Serial.println("[TCP RX] JSON Error: Invalid MAC address.");
+                return;
+            }
+
+            if (!doc["relay"].is<int>()) {
+                Serial.println("[TCP RX] JSON Error: Relay must be 0 or 1.");
+                return;
+            }
             
             // Ensure node is in peer table before sending
             prepare_peer(target_mac);
@@ -225,7 +236,7 @@ void loop() {
             pkt.header = HEADER_BYTE;
             pkt.type = 0x02; // Command type
             pkt.seq = current_seq++;
-            pkt.relay = doc["relay"];
+            pkt.relay = doc["relay"].as<int>() ? 1 : 0;
             pkt.mains = 1; // Reporting healthy as we are receiving HA commands
             
             // Send command with 3 immediate retries if radio busy

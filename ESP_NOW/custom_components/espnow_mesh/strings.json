@@ -3,9 +3,16 @@
     "step": {
       "user": {
         "data": {
-          "host": "IP Address of ESP32 Gateway"
-        }
+          "host": "ESP32 gateway IP address or hostname"
+        },
+        "description": "Enter the address of the ESP32 gateway running the ESP-NOW Mesh TCP bridge."
       }
+    },
+    "error": {
+      "invalid_host": "Enter a valid IP address or hostname."
+    },
+    "abort": {
+      "already_configured": "This gateway is already configured."
     }
   },
   "title": "ESP-NOW Mesh Lighting"

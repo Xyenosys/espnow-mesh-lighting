@@ -1,112 +1,286 @@
 # ESP-NOW Mesh Lighting for Home Assistant
 
-A highly scalable, low-latency, and offline-first smart lighting system. This project uses the native **ESP-NOW** radio protocol to bypass standard WiFi congestion, allowing a single ESP32 Gateway to reliably control up to 500+ ESP-01 lighting nodes. 
+ESP-NOW Mesh Lighting is a local-first smart lighting system for Home Assistant. It uses ESP-NOW for low-latency radio communication between an ESP32 gateway and ESP-01 lighting nodes, then bridges those packets into Home Assistant through a custom local TCP integration.
 
-It includes a custom **Home Assistant Integration** (Local Push via TCP) for instantaneous state updates and control, completely independent of MQTT or ESPHome.
+The system is designed for installations where lighting should continue to operate without MQTT, ESPHome, cloud services, or a reliable Wi-Fi connection to every node.
 
-## ✨ Key Features
-* **Massive Scalability:** Custom "Just-in-Time" dynamic peer management bypasses the ESP32's 20-peer hardware limit, supporting hundreds of nodes.
-* **Zero-Config Nodes:** ESP-01 nodes automatically scan, discover, and lock onto the Gateway's radio channel on boot. No hardcoding MAC addresses.
-* **Ultra-Low Latency:** Uses lightweight 16-byte binary packets over ESP-NOW for near-instantaneous communication.
-* **Emergency Fallback (Mains Failure):** If the Gateway detects a router/mains failure, it broadcasts an emergency alert. Nodes automatically sever their mains relay and fallback to a 12V/24V backup LED circuit (MOSFET) controlled by the same physical wall switch.
-* **Absolute Physical State:** Physical wall switches act as the absolute state master, seamlessly syncing with Home Assistant without "ghost toggling."
-* **Auto-Discovery:** Nodes automatically appear in Home Assistant's Device Registry the moment they are powered on.
+## Project Status
 
----
+This repository contains a working reference implementation for:
 
-## 🏗️ System Architecture
+- An ESP32 ESP-NOW to TCP gateway
+- ESP-01 lighting nodes using 28xx-style relay and backup LED control logic
+- A Home Assistant custom integration using local push updates
 
-1. **The Nodes (ESP-01):** Embedded in the wall/ceiling. Monitors a physical latching switch, controls a Mains Relay, and controls a Backup LED MOSFET. Communicates *only* via ESP-NOW.
-2. **The Gateway (ESP32):** Sits on the local network. Acts as a bridge. Translates 16-byte ESP-NOW binary packets into JSON and pushes them over a persistent TCP socket.
-3. **Home Assistant (Python Integration):** Connects to the Gateway's TCP socket. Dynamically generates Devices, Relays, Wall Switch sensors, Mains Status sensors, and RSSI diagnostics.
+Review and test all mains-voltage wiring with appropriate electrical safety practices before installation.
 
----
+## Features
 
-## 🛠️ Hardware Requirements
+- Local ESP-NOW communication between gateway and nodes
+- Home Assistant custom integration with local push updates
+- Dynamic node discovery in Home Assistant
+- Relay control for each lighting node
+- Physical latching wall switch state reporting
+- Mains-health reporting for emergency or backup-lighting logic
+- RSSI reporting for diagnostics
+- Compact fixed-size binary packets between ESP-NOW devices
+- TCP JSON bridge between the ESP32 gateway and Home Assistant
+- Dynamic ESP-NOW peer management on the gateway to reduce peer-table pressure
+
+## Architecture
+
+The system has three main parts.
+
+### ESP-01 Lighting Node
+
+Each node is installed near a light circuit and communicates only by ESP-NOW. The node:
+
+- Monitors a physical latching wall switch
+- Controls a mains relay
+- Controls a backup LED MOSFET output
+- Sends heartbeat and state packets to the gateway
+- Receives relay commands and mains-health broadcasts from the gateway
+- Discovers the gateway by scanning for the gateway synchronization SSID
+
+### ESP32 Gateway
+
+The gateway sits on the local network and acts as a bridge. It:
+
+- Connects to the normal Wi-Fi network
+- Starts a synchronization SoftAP so nodes can discover the active Wi-Fi channel
+- Receives ESP-NOW packets from nodes
+- Converts node packets into JSON
+- Pushes JSON updates to Home Assistant over TCP port `8266`
+- Accepts relay commands from Home Assistant and sends them to nodes over ESP-NOW
+
+### Home Assistant Integration
+
+The custom integration connects to the ESP32 gateway and creates entities for discovered nodes:
+
+- Relay switch
+- Wall switch binary sensor
+- Mains status binary sensor
+- Signal strength sensor
+
+## Repository Layout
+
+```text
+.
+|-- ESP_NOW/
+|   `-- custom_components/
+|       `-- espnow_mesh/
+|           |-- __init__.py
+|           |-- binary_sensor.py
+|           |-- config_flow.py
+|           |-- const.py
+|           |-- gateway.py
+|           |-- manifest.json
+|           |-- sensor.py
+|           |-- strings.json
+|           `-- switch.py
+|-- Hardware/
+|   |-- ESP01_Node/
+|   |   `-- ESP01_Node.ino
+|   `-- ESP32_Gateway/
+|       `-- ESP32_Gateway.ino
+`-- README.md
+```
+
+## Hardware Requirements
 
 ### Gateway
-* 1x **ESP32** (A board with an External Antenna, like the ESP32-WROOM-32U, is highly recommended for whole-house coverage).
 
-### Nodes (Per Light)
-* 1x **ESP-01** (ESP8266)
-* 1x **Mains Relay Module** (Active Low, connected to GPIO 0)
-* 1x **MOSFET Module** (For 20W Backup LED, Active High, connected to GPIO 2)
-* 1x **Standard Latching Wall Switch** (Wired between GND and GPIO 3 / RX)
+- One ESP32 board
+- External antenna recommended for larger installations
+- USB cable and Arduino IDE or compatible build environment
 
-*Note: Because GPIO 3 (RX) is used for the wall switch, the ESP-01 must be programmed via a USB adapter before installation.*
+### Per Lighting Node
 
----
+- One ESP-01 module
+- One active-low mains relay module connected to GPIO 0
+- One MOSFET module for backup LED output connected to GPIO 2
+- One latching wall switch wired between GND and GPIO 3 / RX
+- Suitable isolated power supply and enclosure for the installation environment
 
-## 🚀 Installation & Setup
+GPIO 3 is the ESP-01 RX pin. The node firmware disables normal serial RX use so GPIO 3 can act as a digital input with internal pull-up. Program the ESP-01 before final installation.
+
+## Firmware Configuration
+
+### ESP32 Gateway Wi-Fi Settings
+
+Edit `Hardware/ESP32_Gateway/ESP32_Gateway.ino` and update:
+
+```cpp
+const char* WIFI_SSID = "YOUR_WIFI_SSID";
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
+```
+
+The gateway starts a synchronization SoftAP using this SSID:
+
+```cpp
+const char* SYNC_SSID = "MESH_SYNC_GATEWAY";
+```
+
+Nodes scan for this SSID to determine the gateway channel and MAC address. If you change it in the gateway firmware, change it in the node firmware as well.
+
+### Default Node Pin Mapping
+
+The ESP-01 node firmware uses:
+
+| Function | GPIO | Notes |
+| --- | --- | --- |
+| Mains relay | GPIO 0 | Active low |
+| Backup LED MOSFET | GPIO 2 | Active high |
+| Wall switch | GPIO 3 / RX | Active low with internal pull-up |
+
+## Installation
 
 ### 1. Flash the ESP32 Gateway
+
 1. Open `Hardware/ESP32_Gateway/ESP32_Gateway.ino` in the Arduino IDE.
-2. Install the **ArduinoJson** library via the Library Manager.
-3. Update the WiFi credentials:
+2. Install the `ArduinoJson` library.
+3. Set `WIFI_SSID` and `WIFI_PASS`.
+4. Select the correct ESP32 board and port.
+5. Compile and upload.
+6. Open Serial Monitor at `115200` baud.
+7. Confirm that the gateway connects to Wi-Fi and starts the TCP server on port `8266`.
+8. Note the gateway IP address for Home Assistant setup.
 
-   const char* WIFI_SSID = "YOUR_WIFI_SSID";
-   const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
+### 2. Flash the ESP-01 Nodes
 
-    Compile and upload to your ESP32.
+1. Open `Hardware/ESP01_Node/ESP01_Node.ino` in the Arduino IDE.
+2. Connect the ESP-01 through a suitable USB programmer.
+3. Select the correct ESP8266 board profile.
+4. Compile and upload.
+5. Install the node only after verifying the firmware boots and can scan for the gateway.
 
-    Open the Serial Monitor (115200 baud) to verify it connects to your WiFi and starts the TCP server on port 8266. Note the Gateway's IP address.
+The node does not require hardcoded Wi-Fi credentials or a hardcoded gateway MAC address.
 
-2. Flash the ESP-01 Nodes
+### 3. Install the Home Assistant Integration
 
-    Open Hardware/ESP01_Node/ESP01_Node.ino in the Arduino IDE.
+Copy the integration folder into Home Assistant:
 
-    Connect your ESP-01 to a USB programmer.
+```text
+ESP_NOW/custom_components/espnow_mesh
+```
 
-    Compile and upload.
+Destination:
 
-    No configuration is needed! The node will automatically find the Gateway (MESH_SYNC_GATEWAY) and sync to its channel.
+```text
+/config/custom_components/espnow_mesh
+```
 
-3. Install the Home Assistant Integration
+Then restart Home Assistant.
 
-    Copy the custom_components/espnow_mesh folder into your Home Assistant config/custom_components/ directory.
+### 4. Add the Integration in Home Assistant
 
-    Restart Home Assistant.
+1. Go to Settings > Devices & services.
+2. Select Add Integration.
+3. Search for `ESP-NOW Mesh Lighting`.
+4. Enter the ESP32 gateway IP address or hostname.
+5. Submit the configuration.
 
-    Go to Settings > Devices & Services > Add Integration.
+## Operation
 
-    Search for ESP-NOW Mesh Lighting.
+1. Start the ESP32 gateway and confirm it is connected to Wi-Fi.
+2. Start one or more ESP-01 nodes.
+3. Each node scans for `MESH_SYNC_GATEWAY`, locks to the gateway channel, and sends a discovery packet.
+4. Home Assistant creates device entities when it receives the first packet from a node.
+5. Relay commands from Home Assistant are sent to the ESP32 gateway, then forwarded to the target node over ESP-NOW.
+6. Physical wall switch changes are reported back to Home Assistant.
 
-    Enter the IP Address of your ESP32 Gateway.
+## Protocol Overview
 
-    Click Submit.
+### ESP-NOW Packet
 
-💡 Usage
+Gateway and nodes use a fixed binary packet structure:
 
-Once the integration is configured:
+```cpp
+struct __attribute__((packed)) EspNowPacket {
+    uint8_t header;
+    uint8_t type;
+    uint8_t seq;
+    uint8_t relay;
+    uint8_t wall_sw;
+    uint8_t mains;
+    int8_t  rssi;
+    uint8_t padding[9];
+};
+```
 
-    Power on an ESP-01 Node.
+Packet types:
 
-    The Node will scan for the Gateway, lock onto its channel, and send a Discovery packet.
+| Type | Meaning |
+| --- | --- |
+| `0x01` | Heartbeat, update, or discovery |
+| `0x02` | Relay command |
+| `0x03` | Acknowledgement |
+| `0x04` | Mains-health alert |
 
-    Home Assistant will instantly create a new Device named ESP-NOW Node <MAC_ADDRESS>.
+### TCP JSON Bridge
 
-    Inside this device, you will find:
+The gateway sends newline-delimited JSON to Home Assistant:
 
-        Relay (Switch entity to control the light)
+```json
+{"mac":"AA:BB:CC:DD:EE:FF","relay":1,"switch":1,"mains":1,"rssi":-54,"type":"discovery"}
+```
 
-        Wall Switch (Binary Sensor showing the physical switch position)
+Home Assistant sends relay commands back to the gateway:
 
-        Mains Status (Binary Sensor showing if the network/mains are healthy)
+```json
+{"mac":"AA:BB:CC:DD:EE:FF","relay":1}
+```
 
-        Signal Strength (Sensor showing the ESP-NOW RSSI in dBm)
+## Troubleshooting
 
-🐛 Troubleshooting
+### Nodes do not appear in Home Assistant
 
-    Nodes aren't showing up in Home Assistant:
+Check the ESP32 gateway serial monitor.
 
-        Check the ESP32 Gateway Serial Monitor. If you see [RADIO RX] From: <MAC>, the radio link is working, but Home Assistant isn't connected to the TCP socket. Check your HA logs.
+If you see radio receive logs from the node, ESP-NOW is working and the issue is likely the Home Assistant TCP connection or custom integration setup.
 
-        If the ESP32 Serial Monitor is silent, the ESP-01 is out of range or cannot find the MESH_SYNC_GATEWAY SSID to sync its channel.
+If the gateway serial monitor is silent, check:
 
-    Physical switch does nothing: Ensure your wall switch is pulling GPIO 3 (RX) to Ground.
+- ESP-01 power supply stability
+- ESP-NOW range
+- Gateway synchronization SSID
+- Gateway and node firmware using the same `SYNC_SSID`
+- ESP32 gateway Wi-Fi channel
 
-    Entities say "Unknown": Ensure you have restarted Home Assistant after copying the files. Check the HA logs for any Python errors.
+### Home Assistant entities show unknown state
 
-📄 License
+Check that:
 
-This project is open-source and available under the MIT License.
+- The integration folder is copied to `/config/custom_components/espnow_mesh`
+- Home Assistant was restarted after copying the integration
+- The configured gateway IP address is correct
+- TCP port `8266` is reachable from Home Assistant
+- Home Assistant logs do not show Python import or config-flow errors
+
+### Relay commands do not reach a node
+
+Check that:
+
+- The node has sent at least one discovery or heartbeat packet
+- The node MAC address in Home Assistant matches the serial logs
+- The node is within ESP-NOW range
+- The ESP32 gateway serial log does not show peer-table or send failures
+
+### Physical wall switch does not change state
+
+Check that:
+
+- The wall switch pulls GPIO 3 / RX to GND when active
+- The ESP-01 was programmed before final installation
+- Serial RX is not being used by any additional hardware after installation
+- The node has a stable power supply
+
+## Safety Notes
+
+This project may be used with mains-voltage lighting circuits. Mains wiring can cause injury, death, or fire if installed incorrectly. Use proper isolation, fusing, enclosures, strain relief, and qualified electrical review where required by local regulations.
+
+Test each node on a bench before connecting it to a live circuit.
+
+## License
+
+This project is released under the MIT License. See `LICENSE` for details.
