@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 
 import voluptuous as vol
 from homeassistant import config_entries
 
 from .const import CONF_HOST, DOMAIN
+
+_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
+    r"(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?$"
+)
 
 
 class ESPNowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -47,4 +53,4 @@ def _valid_host(host: str) -> bool:
         return True
     except ValueError:
         # Allow simple local DNS names, e.g. espnow-gateway.local.
-        return all(part for part in host.split("."))
+        return bool(_HOST_RE.fullmatch(host))

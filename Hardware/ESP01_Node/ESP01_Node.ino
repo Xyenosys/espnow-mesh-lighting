@@ -39,7 +39,10 @@ bool is_synced = false;
 bool mains_healthy = true;
 uint8_t last_seq_num = 0;
 unsigned long last_heartbeat = 0;
+unsigned long last_gateway_scan = 0;
 bool last_switch_state = HIGH;
+bool scan_in_progress = false;
+const unsigned long GATEWAY_SCAN_INTERVAL_MS = 30000;
 
 // --- Binary Packet Structure (16 Bytes) ---
 struct __attribute__((packed)) EspNowPacket {
@@ -122,24 +125,41 @@ void send_packet(uint8_t type, uint8_t seq) {
  * GATEWAY DISCOVERY LOGIC
  */
 void find_gateway() {
-    Serial.println("Scanning for Gateway...");
-    int n = WiFi.scanNetworks(false, false); 
-    for (int i = 0; i < n; ++i) {
-        if (WiFi.SSID(i) == SYNC_SSID) {
-            gateway_channel = WiFi.channel(i);
-            memcpy(gateway_mac, WiFi.BSSID(i), 6);
-            
-            wifi_set_channel(gateway_channel);
-            esp_now_add_peer(gateway_mac, ESP_NOW_ROLE_COMBO, gateway_channel, NULL, 0);
-            
-            is_synced = true;
-            Serial.printf("Synced to Gateway on Channel %d\n", gateway_channel);
-            
-            send_packet(0x01, last_seq_num++);
-            break;
+    if (scan_in_progress) {
+        int n = WiFi.scanComplete();
+        if (n == WIFI_SCAN_RUNNING) return;
+        scan_in_progress = false;
+
+        if (n < 0) {
+            WiFi.scanDelete();
+            return;
         }
+
+        for (int i = 0; i < n; ++i) {
+            if (WiFi.SSID(i) == SYNC_SSID) {
+                gateway_channel = WiFi.channel(i);
+                memcpy(gateway_mac, WiFi.BSSID(i), 6);
+
+                wifi_set_channel(gateway_channel);
+                esp_now_add_peer(gateway_mac, ESP_NOW_ROLE_COMBO, gateway_channel, NULL, 0);
+
+                is_synced = true;
+                Serial.printf("Synced to Gateway on Channel %d\n", gateway_channel);
+
+                send_packet(0x01, last_seq_num++);
+                break;
+            }
+        }
+        WiFi.scanDelete();
+        return;
     }
-    WiFi.scanDelete();
+
+    if (last_gateway_scan != 0 && millis() - last_gateway_scan < GATEWAY_SCAN_INTERVAL_MS) return;
+
+    Serial.println("Scanning for Gateway...");
+    WiFi.scanNetworks(true, false);
+    scan_in_progress = true;
+    last_gateway_scan = millis();
 }
 
 /**
@@ -215,7 +235,6 @@ void loop() {
     // 2. Ensure we are synced to a gateway
     if (!is_synced) {
         find_gateway();
-        delay(2000); // Wait before retry
     }
 
     // 3. Heartbeat (Every 30 seconds)

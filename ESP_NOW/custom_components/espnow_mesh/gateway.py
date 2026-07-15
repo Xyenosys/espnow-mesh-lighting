@@ -117,8 +117,9 @@ class ESPNowGateway:
             self.known_macs.add(mac)
             _LOGGER.info("Discovered ESP-NOW node %s", mac)
             async_dispatcher_send(self.hass, SIGNAL_DISCOVERY, data)
-            # Give dynamically-created entities one event-loop turn to register update listeners.
-            await asyncio.sleep(0)
+            # Give dynamically-created entities enough time to register update listeners
+            # before the first state update is dispatched.
+            await asyncio.sleep(0.2)
 
         async_dispatcher_send(self.hass, SIGNAL_UPDATE.format(mac=mac), data)
 

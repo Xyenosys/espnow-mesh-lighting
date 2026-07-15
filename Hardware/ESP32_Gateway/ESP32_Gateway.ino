@@ -15,6 +15,8 @@ WiFiClient haClient;
 uint8_t current_seq = 0;
 bool last_wifi_stat = false;
 unsigned long last_health_check = 0;
+unsigned long last_mains_broadcast = 0;
+const unsigned long MAINS_BROADCAST_INTERVAL_MS = 30000;
 
 // --- Binary Packet Structure (Must match Node exactly) ---
 struct __attribute__((packed)) EspNowPacket {
@@ -130,7 +132,9 @@ void prepare_peer(const uint8_t* mac) {
             
             esp_now_peer_info_t peer;
             // Iterate and remove non-broadcast peers
-            while (esp_now_fetch_peer(true, &peer) == ESP_OK) {
+            bool from_head = true;
+            while (esp_now_fetch_peer(from_head, &peer) == ESP_OK) {
+                from_head = false;
                 bool is_bcast = true;
                 for(int i=0; i<6; i++) if(peer.peer_addr[i] != 0xFF) is_bcast = false;
                 
@@ -218,41 +222,45 @@ void loop() {
 
         if (!err && doc.containsKey("mac") && doc.containsKey("relay")) {
             uint8_t target_mac[6];
+            bool valid_command = true;
+
             if (!strToMac(doc["mac"], target_mac)) {
                 Serial.println("[TCP RX] JSON Error: Invalid MAC address.");
-                return;
+                valid_command = false;
             }
 
             if (!doc["relay"].is<int>()) {
                 Serial.println("[TCP RX] JSON Error: Relay must be 0 or 1.");
-                return;
+                valid_command = false;
             }
-            
-            // Ensure node is in peer table before sending
-            prepare_peer(target_mac);
 
-            EspNowPacket pkt;
-            memset(&pkt, 0, sizeof(pkt));
-            pkt.header = HEADER_BYTE;
-            pkt.type = 0x02; // Command type
-            pkt.seq = current_seq++;
-            pkt.relay = doc["relay"].as<int>() ? 1 : 0;
-            pkt.mains = 1; // Reporting healthy as we are receiving HA commands
-            
-            // Send command with 3 immediate retries if radio busy
-            bool success = false;
-            for(int r=0; r<3; r++) {
-                if(esp_now_send(target_mac, (uint8_t *)&pkt, sizeof(pkt)) == ESP_OK) {
-                    success = true;
-                    break;
+            if (valid_command) {
+                // Ensure node is in peer table before sending
+                prepare_peer(target_mac);
+
+                EspNowPacket pkt;
+                memset(&pkt, 0, sizeof(pkt));
+                pkt.header = HEADER_BYTE;
+                pkt.type = 0x02; // Command type
+                pkt.seq = current_seq++;
+                pkt.relay = doc["relay"].as<int>() ? 1 : 0;
+                pkt.mains = 1; // Reporting healthy as we are receiving HA commands
+
+                // Send command with 3 immediate retries if radio busy
+                bool success = false;
+                for(int r=0; r<3; r++) {
+                    if(esp_now_send(target_mac, (uint8_t *)&pkt, sizeof(pkt)) == ESP_OK) {
+                        success = true;
+                        break;
+                    }
+                    delay(10);
                 }
-                delay(10);
-            }
-            
-            if (success) {
-                Serial.printf("[RADIO TX] Sent RELAY=%d to Node %s\n", pkt.relay, doc["mac"].as<const char*>());
-            } else {
-                Serial.println("[RADIO TX] CRITICAL: Radio busy/failed to queue packet.");
+
+                if (success) {
+                    Serial.printf("[RADIO TX] Sent RELAY=%d to Node %s\n", pkt.relay, doc["mac"].as<const char*>());
+                } else {
+                    Serial.println("[RADIO TX] CRITICAL: Radio busy/failed to queue packet.");
+                }
             }
         } else {
             Serial.println("[TCP RX] JSON Error: Invalid format or missing MAC.");
@@ -265,6 +273,13 @@ void loop() {
         Serial.printf("[WIFI] Status changed. Healthy: %s\n", current_wifi ? "YES" : "NO");
         broadcast_mains(current_wifi);
         last_wifi_stat = current_wifi;
+        last_mains_broadcast = millis();
+    }
+
+    // Periodically rebroadcast mains state so rebooted nodes resync after outages.
+    if (millis() - last_mains_broadcast > MAINS_BROADCAST_INTERVAL_MS) {
+        broadcast_mains(current_wifi);
+        last_mains_broadcast = millis();
     }
 
     // 4. Diagnostic Heartbeat (Every 60s)
